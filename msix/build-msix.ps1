@@ -281,7 +281,13 @@ Publisher 与证书 Subject 不一致：
         Write-Host "公钥已导出   : $cerPath"
     } catch {
         if ($_.Exception.Message -like '*Publisher 与证书 Subject 不一致*') { throw }
-        Write-Warning "预读证书失败：$($_.Exception.Message)"
+        throw @"
+读取 pfx 失败：$($_.Exception.Message)
+多半是 MSIX_PFX_PASSWORD 不对。检查点：
+  * 首尾有没有多余空格（粘贴时最容易带进来）
+  * 有没有混进全角字符
+  * 这个 pfx 是不是还有别的密码
+"@
     }
 
     $signtool = Find-SdkTool 'signtool.exe'
