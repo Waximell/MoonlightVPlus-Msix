@@ -1,10 +1,12 @@
-# MoonlightV+ MSIX（arm64）重打包
+# MoonlightV+ MSIX 重打包
 
 把上游 [`qiin2333/moonlight-qt`](https://github.com/qiin2333/moonlight-qt) 的
-Windows ARM64 portable zip 重新封装成 MSIX 的**独立打包仓库**。
+Windows portable zip 重新封装成 MSIX 的**独立打包仓库**。
 
 这里不含上游源码，也不编译任何东西：上游 release 里的 zip 已经是源码的构建产物，
 本仓库只做「下载 → 删便携标记 → 补图标/清单 → 打包 → 签名 → 发布」。
+
+一次同时出 **arm64** 和 **x64**，两边各打各的，最后一起进同一个 release。
 
 ## 目录
 
@@ -29,7 +31,7 @@ msix/assets/MoonlightVPlus.png       图标源图（1249x1249）
 证书 Subject 必须与脚本里的 `-Publisher`（默认 `CN=Waximell, C=CN`）逐字符一致。
 
 > 没有任何定时任务，全是你手动点。检查那步跑在 ubuntu 上，几秒钟；
-> 只有真的发现新版本才会占 Windows runner（约 5 分钟）。
+> 只有真的发现新版本才会占 Windows runner（两个架构约 5 分钟）。
 
 ## 用法
 
@@ -38,27 +40,23 @@ msix/assets/MoonlightVPlus.png       图标源图（1249x1249）
 Actions → **Check upstream update** → Run workflow（不用填任何东西）。
 
 - 上游最新 tag 已经打过了 → 打印“无事发生”，什么都不做
-- 没打过 → 自动唤起 **Build MSIX (arm64)** 去打包、签名、发 release
+- 没打过 → 自动唤起 **Build MSIX**：arm64、x64 并行打包，完成后一起发到
+  release `<上游 tag>-msix`，release 里**只有两个 .msix**，没有说明文字、没有证书、没有其他附件
 
 ### 指定版本重打
 
-Actions → **Build MSIX (arm64)** → Run workflow：
+Actions → **Build MSIX** → Run workflow：
 
 - `tag`：上游 tag，例如 `v6.5.7`；留空用最新
 - `revision`：同版本重出包时填 1、2、3…（MSIX 版本号第四段，保证能原地升级）
 
-同一个 tag 重跑会覆盖已有 release 的附件，不会报错。
-
-产物发布在本仓库 Releases，tag 为 `<上游 tag>-msix`，附件包括
-`.msix`、`.cer`、`source.txt`（上游资产名 + SHA256）。
+同一个 tag 重跑会覆盖已有 release 里的同名附件，不会报错。
 
 ## 安装
 
-```powershell
-# 1. 信任自签名证书（只需一次）
-certutil -addstore -user TrustedPeople MoonlightVPlus.cer
+证书已经在系统里信任过（PixEz 那张，Subject `CN=Waximell, C=CN`），直接：
 
-# 2. 安装
+```powershell
 Add-AppxPackage .\MoonlightVPlus_6.5.7_arm64.msix
 ```
 
@@ -79,7 +77,6 @@ Add-AppxPackage .\MoonlightVPlus_6.5.7_arm64.msix
 
 ## 已知限制
 
-- 只出 arm64 单包，不做 x64 / bundle
 - 运行中窗口的标题栏/任务栏图标来自 `Moonlight.exe` 内嵌资源，MSIX 的 Assets 管不到；
-  这里没有改二进制（改 exe 图标需要重编译或用 rcedit 改资源，属另一件事）
+  这里没有改二进制
 - 应用内自动更新不可用（见上）

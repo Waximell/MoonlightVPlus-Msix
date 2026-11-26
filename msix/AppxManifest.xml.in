@@ -18,7 +18,7 @@
     Name="{{IDENTITY_NAME}}"
     Publisher="{{PUBLISHER}}"
     Version="{{VERSION}}"
-    ProcessorArchitecture="arm64" />
+    ProcessorArchitecture="{{ARCH}}" />
 
   <Properties>
     <DisplayName>{{DISPLAY_NAME}}</DisplayName>

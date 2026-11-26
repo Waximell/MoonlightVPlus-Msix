@@ -3,7 +3,7 @@ name: Check upstream update
 # 你手动触发的入口：只做"查一下"，不打包。
 #   上游最新 release → 本仓库是否已有 <tag>-msix
 #   已有  : 打印一句"无事发生"，正常结束
-#   没有  : 唤起 Build MSIX (arm64) 去真正拉包/打包/发 release
+#   没有  : 唤起 Build MSIX 去真正拉包/打包/发 release（arm64 + x64 各一个）
 #
 # 跑在 ubuntu 上，几秒钟，不占 Windows runner 时间。
 

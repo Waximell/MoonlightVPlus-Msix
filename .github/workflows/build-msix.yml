@@ -1,10 +1,11 @@
-name: Build MSIX (arm64)
+name: Build MSIX
 
 # 真正打包的 workflow。两个入口：
 #   1. 由 Check upstream update 自动唤起（传入上游 tag）
 #   2. Actions 页面手动 Run workflow（可指定 tag / revision 重打）
-# 做一件事：下载上游已编译好的 arm64 portable zip，删掉便携标记，
-# 套上 MSIX 图标/清单，签名后发到本仓库 Releases（tag 形如 v6.5.7-msix）。
+#
+# 一次同时出 arm64 和 x64 两个包（矩阵并行，各打各的），跑完后一起发到
+# 同一个 release（tag = <上游tag>-msix）。release 里只放 .msix，没有别的附件。
 
 on:
   workflow_dispatch:
@@ -26,11 +27,37 @@ env:
   GH_TOKEN: ${{ github.token }}
 
 concurrency:
-  group: moonlight-msix-arm64
+  group: moonlight-msix
   cancel-in-progress: false
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.rel.outputs.tag }}
+      release_tag: ${{ steps.rel.outputs.release_tag }}
+    steps:
+      - name: Resolve upstream tag
+        id: rel
+        shell: bash
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="$(echo "$TAG_INPUT" | xargs)"
+          if [ -z "$tag" ]; then
+            tag="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
+            echo "上游最新 release: $tag"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${tag}-msix" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
     runs-on: windows-latest
     timeout-minutes: 60
 
@@ -38,79 +65,50 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # ---------------------------------------------------------------
-      # 1. 决定打哪个 tag
-      # ---------------------------------------------------------------
-      - name: Resolve upstream tag
-        id: rel
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-
-          $tag = "${{ inputs.tag }}".Trim()
-          if (-not $tag) {
-            $tag = (gh api "repos/$env:UPSTREAM/releases/latest" --jq .tag_name).Trim()
-            if ($LASTEXITCODE -ne 0 -or -not $tag) { throw '取不到上游最新 release' }
-            Write-Host "上游最新 release: $tag"
-          }
-
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "release_tag=${tag}-msix" >> $env:GITHUB_OUTPUT
-
-      # ---------------------------------------------------------------
-      # 2. 打包 + 签名
-      # ---------------------------------------------------------------
-      - name: Build MSIX
+      - name: Build ${{ matrix.arch }}
         shell: pwsh
         env:
           MSIX_PFX_BASE64: ${{ secrets.MSIX_PFX_BASE64 }}
           MSIX_PFX_PASSWORD: ${{ secrets.MSIX_PFX_PASSWORD }}
         run: |
-          ./msix/build-msix.ps1 -UpstreamTag '${{ steps.rel.outputs.tag }}' -Revision ${{ inputs.revision || '0' }}
+          ./msix/build-msix.ps1 -UpstreamTag '${{ needs.resolve.outputs.tag }}' -Arch ${{ matrix.arch }} -Revision ${{ inputs.revision || '0' }}
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MoonlightVPlus-${{ steps.rel.outputs.tag }}-arm64
-          path: out/*
+          name: msix-${{ matrix.arch }}
+          path: out/*.msix
           if-no-files-found: error
 
-      # ---------------------------------------------------------------
-      # 3. 发布到本仓库 Releases（tag = 上游 tag + "-msix"）
-      #    已存在同 tag 的 release 时改为覆盖上传，方便同一个 tag 重跑
-      # ---------------------------------------------------------------
-      - name: Publish release
-        shell: pwsh
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: msix-*
+          merge-multiple: true
+          path: out
+
+      - name: Publish release (msix only, no notes)
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
         run: |
-          $ErrorActionPreference = 'Continue'
+          set -euo pipefail
+          ls -l out
 
-          $tag = '${{ steps.rel.outputs.release_tag }}'
-          $upstream = '${{ steps.rel.outputs.tag }}'
-          $repo = $env:UPSTREAM
+          # release 不存在就建一个空的（body 留空，不写任何说明）
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$RELEASE_TAG" \
+              -f name="$RELEASE_TAG" \
+              -f target_commitish="$GITHUB_REF_NAME" >/dev/null
+            echo "已创建 release $RELEASE_TAG"
+          fi
 
-          $notes = @(
-            "由上游 [$repo](https://github.com/$repo) 的 release ``$upstream`` 中的"
-            "``Moonlight-VPlus-Portable-arm64-*.zip`` 重新打包，未改动任何源码。"
-            ""
-            "- 已删除 ``portable.dat``（便携标记），配置/缓存改写到 MSIX 包容器"
-            "- 应用内更新已关闭：检查更新会打开浏览器"
-            "- 自签名证书：先把 ``MoonlightVPlus.cer`` 导入「受信任人」，再安装 .msix"
-            ""
-            "上游资产 SHA256 见 ``source.txt``。"
-          )
-          Set-Content -Path out/RELEASE-NOTES.md -Value ($notes -join "`n") -Encoding utf8NoBOM
-
-          $files = @(Get-ChildItem out -File | ForEach-Object { $_.FullName })
-
-          & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "release $tag 已存在，覆盖上传附件"
-            & gh release upload $tag @files --repo $env:GITHUB_REPOSITORY --clobber
-            if ($LASTEXITCODE -ne 0) { throw 'gh release upload 失败' }
-          } else {
-            & gh release create $tag --repo $env:GITHUB_REPOSITORY `
-                --title "MoonlightV+ MSIX ($upstream)" `
-                --notes-file out/RELEASE-NOTES.md @files
-            if ($LASTEXITCODE -ne 0) { throw 'gh release create 失败' }
-          }
-          Write-Host "已发布: $tag"
+          gh release upload "$RELEASE_TAG" out/*.msix --clobber --repo "$GITHUB_REPOSITORY"
+          echo "::notice::已发布 $RELEASE_TAG"

@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    把上游 Moonlight V+ 的 Windows ARM64 portable zip 重新打包成签名 MSIX。
+    把上游 Moonlight V+ 的 Windows portable zip（arm64 或 x64）重新打包成签名 MSIX。
 
 .DESCRIPTION
-    不编译源码。按 tag 从 qiin2333/moonlight-qt 的 release 下载已编译好的
-    arm64 portable zip，解包后：
+    不编译源码。按 tag 从 qiin2333/moonlight-qt 的 release 下载对应架构已编译好的
+    portable zip，解包后：
 
       1. 删除 portable.dat —— 它是"便携模式"的开关。留着的话程序会把配置、
          缓存、日志写进程序目录，而 MSIX 的安装目录是只读的。
@@ -13,19 +13,17 @@
          "方块底色 + 图标发糊"。
       3. 生成 AppxManifest（Identity = Waximell.Moonlight.VPlus，带命令行别名
          Moonlight.exe）。
-      4. makeappx 打包、signtool 签名、导出公钥 .cer。
+      4. makeappx 打包、signtool 签名。
 
-    产物：
-      out\MoonlightVPlus_<version>_arm64.msix
-      out\MoonlightVPlus.cer
-      out\source.txt
+    产物（只有 msix）：
+      out\MoonlightVPlus_<version>_<arch>.msix
 
 .EXAMPLE
-    pwsh -File msix/build-msix.ps1 -UpstreamTag v6.5.7
+    pwsh -File msix/build-msix.ps1 -UpstreamTag v6.5.7 -Arch arm64
 
 .EXAMPLE
     # 本地测试（不签名，产物装不上）
-    pwsh -File msix/build-msix.ps1 -UpstreamTag v6.5.7 -AllowUnsigned
+    pwsh -File msix/build-msix.ps1 -UpstreamTag v6.5.7 -Arch x64 -AllowUnsigned
 #>
 [CmdletBinding()]
 param(
@@ -33,6 +31,9 @@ param(
     [Parameter(Mandatory = $true)][string]$UpstreamTag,
 
     [string]$UpstreamRepo = 'qiin2333/moonlight-qt',
+
+    # 目标架构：arm64 / x64，对应上游同名的两个 portable 资产
+    [ValidateSet('arm64', 'x64')][string]$Arch = 'arm64',
 
     # MSIX 版本号第四段。同一个上游版本重复出包时填 1、2、3… 就能原地升级，
     # 不用先卸载旧包（版本号没变 Windows 会拒绝安装）。
@@ -44,7 +45,7 @@ param(
     [string]$PublisherDisplayName = 'Waximell',
     # 必须和签名证书的 Subject 逐字符一致（含 RDN 顺序、逗号后的空格）
     [string]$Publisher = 'CN=Waximell, C=CN',
-    [string]$Description = 'Moonlight V+ unofficial MSIX repack (arm64)',
+    [string]$Description = 'Moonlight V+ unofficial MSIX repack',
 
     # 签名材料。CI 里由 workflow 从 secrets 注入环境变量。
     [string]$PfxBase64 = $env:MSIX_PFX_BASE64,
@@ -120,7 +121,7 @@ Write-Host "MSIX 版本: $msixVersion"
 $downloadDir = Join-Path $WorkDir 'downloads'
 New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
 
-$assetName = "Moonlight-VPlus-Portable-arm64-$verNoV.zip"
+$assetName = "Moonlight-VPlus-Portable-$Arch-$verNoV.zip"
 $url = "https://github.com/$UpstreamRepo/releases/download/$tag/$assetName"
 $zipPath = Join-Path $downloadDir $assetName
 
@@ -133,9 +134,9 @@ try {
     $names = @()
     & gh api "repos/$UpstreamRepo/releases/tags/$tag" --jq '.assets[].name' 2>$null | ForEach-Object { $names += $_.Trim() }
     if ($LASTEXITCODE -ne 0 -or $names.Count -eq 0) { throw "取不到 $tag 的资产清单（gh 未认证或 tag 不存在）" }
-    # 上游同时挂了一个别名资产 MoonlightPortable-arm64-*.zip（内容相同），一并兜住
-    $assetName = @($names | Where-Object { $_ -match '^(Moonlight-VPlus-Portable|MoonlightPortable)-arm64-.*\.zip$' } | Select-Object -First 1)
-    if (-not $assetName) { throw "tag $tag 没有 arm64 portable 资产，实际清单：`n$($names -join "`n")" }
+    # 上游同时挂了别名资产 MoonlightPortable-<arch>-*.zip（内容相同），一并兜住
+    $assetName = @($names | Where-Object { $_ -match "^(Moonlight-VPlus-Portable|MoonlightPortable)-$Arch-.*\.zip$" } | Select-Object -First 1)
+    if (-not $assetName) { throw "tag $tag 没有 $Arch portable 资产，实际清单：`n$($names -join "`n")" }
     $zipPath = Join-Path $downloadDir $assetName
     & gh release download $tag --repo $UpstreamRepo --pattern $assetName --dir $downloadDir --clobber
     if ($LASTEXITCODE -ne 0) { throw 'gh release download 失败' }
@@ -149,7 +150,7 @@ Write-Host "体积     : $([math]::Round($zipSize / 1MB, 1)) MB"
 
 # ---------------------------------------------------------------- 解包
 Step '解包到布局目录'
-$layout = Join-Path $WorkDir 'layout-arm64'
+$layout = Join-Path $WorkDir "layout-$Arch"
 if (Test-Path -LiteralPath $layout) { Remove-Item -LiteralPath $layout -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $layout | Out-Null
 
@@ -198,6 +199,7 @@ $map = [ordered]@{
     '{{IDENTITY_NAME}}'         = $IdentityName
     '{{PUBLISHER}}'             = $Publisher
     '{{VERSION}}'               = $msixVersion
+    '{{ARCH}}'                  = $Arch
     '{{DISPLAY_NAME}}'          = $DisplayName
     '{{SHORT_NAME}}'            = $ShortName
     '{{DESCRIPTION}}'           = $Description
@@ -241,13 +243,12 @@ Write-Host '    targetsize 16/24/32/48/256 均已收录  ✓'
 Step 'MakeAppx pack'
 $makeappx = Find-SdkTool 'makeappx.exe'
 Write-Host "    makeappx: $makeappx"
-$msixName = "MoonlightVPlus_${verNoV}_arm64.msix"
+$msixName = "MoonlightVPlus_${verNoV}_${Arch}.msix"
 $msixPath = Join-Path $OutDir $msixName
 Invoke-Native $makeappx @('pack', '/o', '/v', '/h', 'SHA256', '/d', $layout, '/p', $msixPath) 'MakeAppx pack'
 Write-Host "包体积: $([math]::Round((Get-Item -LiteralPath $msixPath).Length / 1MB, 1)) MB"
 
 # ---------------------------------------------------------------- 签名
-$cerPath = Join-Path $OutDir 'MoonlightVPlus.cer'
 $signed = $false
 
 if ([string]::IsNullOrWhiteSpace($PfxBase64)) {
@@ -276,9 +277,6 @@ Publisher 与证书 Subject 不一致：
 "@
         }
         Write-Host "证书 Subject : $($cert.Subject)  ✓"
-
-        [IO.File]::WriteAllBytes($cerPath, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-        Write-Host "公钥已导出   : $cerPath"
     } catch {
         if ($_.Exception.Message -like '*Publisher 与证书 Subject 不一致*') { throw }
         throw @"
@@ -308,22 +306,6 @@ Publisher 与证书 Subject 不一致：
         }
     }
 }
-
-# ---------------------------------------------------------------- 来源记录
-$sourceLines = @(
-    "upstream_repo=$UpstreamRepo",
-    "upstream_tag=$tag",
-    "upstream_asset=$assetName",
-    "upstream_url=$url",
-    "upstream_sha256=$sha256",
-    "upstream_size_bytes=$zipSize",
-    "msix_version=$msixVersion",
-    "identity_name=$IdentityName",
-    "portable_dat=removed",
-    "signed=$($signed.ToString().ToLower())",
-    "built_at=$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
-)
-[IO.File]::WriteAllText((Join-Path $OutDir 'source.txt'), ($sourceLines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
 
 # ---------------------------------------------------------------- 摘要
 Step '完成'
