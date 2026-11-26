@@ -9,7 +9,8 @@ Windows ARM64 portable zip 重新封装成 MSIX 的**独立打包仓库**。
 ## 目录
 
 ```
-.github/workflows/msix-release.yml   手动触发（Actions 页面点 Run workflow）
+.github/workflows/check-upstream.yml 你手动点的入口：查上游有没有新版本
+.github/workflows/build-msix.yml     真正打包（由上一个唤起，也可手动指定 tag）
 msix/build-msix.ps1                  主脚本（下载、解包、打包、签名）
 msix/gen-assets.ps1                  从 msix/assets/MoonlightVPlus.png 生成图标资源
 msix/AppxManifest.xml.in             清单模板
@@ -27,11 +28,21 @@ msix/assets/MoonlightVPlus.png       图标源图（1249x1249）
 
 证书 Subject 必须与脚本里的 `-Publisher`（默认 `CN=Waximell, C=CN`）逐字符一致。
 
-> 没有任何定时任务，只有你在 Actions 页面点 Run workflow 才会跑，一次约 5 分钟。
+> 没有任何定时任务，全是你手动点。检查那步跑在 ubuntu 上，几秒钟；
+> 只有真的发现新版本才会占 Windows runner（约 5 分钟）。
 
-## 手动打某个版本
+## 用法
 
-Actions → **MoonlightV+ MSIX (arm64)** → Run workflow：
+### 日常：看看上游有没有更新
+
+Actions → **Check upstream update** → Run workflow（不用填任何东西）。
+
+- 上游最新 tag 已经打过了 → 打印“无事发生”，什么都不做
+- 没打过 → 自动唤起 **Build MSIX (arm64)** 去打包、签名、发 release
+
+### 指定版本重打
+
+Actions → **Build MSIX (arm64)** → Run workflow：
 
 - `tag`：上游 tag，例如 `v6.5.7`；留空用最新
 - `revision`：同版本重出包时填 1、2、3…（MSIX 版本号第四段，保证能原地升级）

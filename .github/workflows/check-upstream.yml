@@ -1,0 +1,56 @@
+name: Check upstream update
+
+# 你手动触发的入口：只做"查一下"，不打包。
+#   上游最新 release → 本仓库是否已有 <tag>-msix
+#   已有  : 打印一句"无事发生"，正常结束
+#   没有  : 唤起 Build MSIX (arm64) 去真正拉包/打包/发 release
+#
+# 跑在 ubuntu 上，几秒钟，不占 Windows runner 时间。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '只检查指定上游 tag（留空 = 上游最新）'
+        required: false
+        default: ''
+
+permissions:
+  actions: write   # 需要它才能唤起另一个 workflow
+  contents: read
+
+env:
+  UPSTREAM: qiin2333/moonlight-qt
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Resolve upstream tag and dispatch if new
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tag="${{ inputs.tag }}"
+          tag="$(echo "$tag" | xargs)"   # 去首尾空白
+
+          if [ -z "$tag" ]; then
+            tag="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
+            echo "上游最新 release: $tag"
+          fi
+
+          if gh release view "${tag}-msix" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::本仓库已有 ${tag}-msix，无事发生"
+            exit 0
+          fi
+
+          echo "::notice::发现新版本 ${tag}，唤起打包 workflow"
+          gh workflow run build-msix.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref "$GITHUB_REF_NAME" \
+            -f "tag=$tag"
+
+          echo "已投递。打包进度见 Actions → Build MSIX (arm64)。"

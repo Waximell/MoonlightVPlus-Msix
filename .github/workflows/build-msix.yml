@@ -1,6 +1,8 @@
-name: MoonlightV+ MSIX (arm64)
+name: Build MSIX (arm64)
 
-# 只在 Actions 页面手动触发，没有任何自动/定时行为。
+# 真正打包的 workflow。两个入口：
+#   1. 由 Check upstream update 自动唤起（传入上游 tag）
+#   2. Actions 页面手动 Run workflow（可指定 tag / revision 重打）
 # 做一件事：下载上游已编译好的 arm64 portable zip，删掉便携标记，
 # 套上 MSIX 图标/清单，签名后发到本仓库 Releases（tag 形如 v6.5.7-msix）。
 
