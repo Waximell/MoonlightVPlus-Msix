@@ -1,0 +1,13 @@
+# 构建产物
+out/
+*.msix
+*.appx
+*.msixbundle
+
+# 签名材料永远不要提交
+*.pfx
+*.p12
+signing.pfx
+
+# 临时
+*.log
