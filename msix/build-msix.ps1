@@ -40,7 +40,7 @@ param(
     [int]$Revision = 0,
 
     [string]$IdentityName = 'Waximell.Moonlight.VPlus',
-    [string]$DisplayName = 'MoonlightV+',
+    [string]$DisplayName = 'Moonlight V+',
     [string]$ShortName = 'MoonlightV+',
     [string]$PublisherDisplayName = 'Waximell',
     # 必须和签名证书的 Subject 逐字符一致（含 RDN 顺序、逗号后的空格）

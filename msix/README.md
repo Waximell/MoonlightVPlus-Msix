@@ -62,7 +62,7 @@ Add-AppxPackage .\MoonlightVPlus_6.5.7_arm64.msix
 
 装好后：
 
-- 开始菜单显示 `MoonlightV+`
+- 开始菜单显示 `Moonlight V+`
 - 命令行任意目录敲 `Moonlight` 即可启动（AppExecutionAlias）
 - 配置/缓存写入 `%LOCALAPPDATA%\Packages\Waximell.Moonlight.VPlus_*\`，
   卸载时一并清掉
